@@ -15,6 +15,9 @@ import (
 type SystemAllowlist map[string]bool
 
 func ParseSystemAllowlist(spec string) SystemAllowlist {
+	if strings.EqualFold(strings.TrimSpace(spec), "all") {
+		return SystemAllowlist{"*": true}
+	}
 	a := SystemAllowlist{}
 	for _, s := range strings.Split(strings.ToLower(strings.TrimSpace(spec)), ",") {
 		if s = strings.TrimSpace(s); s != "" {
@@ -25,7 +28,7 @@ func ParseSystemAllowlist(spec string) SystemAllowlist {
 }
 func (a SystemAllowlist) Suppressed(kind string) bool {
 	kind = strings.ToLower(strings.TrimSpace(kind))
-	return strings.HasPrefix(kind, "system_") && !a["all"] && !a[kind]
+	return strings.HasPrefix(kind, "system_") && !a["*"] && !a[kind]
 }
 func Prefix(message, prefix string) string {
 	if p := strings.TrimSpace(prefix); p != "" {

@@ -293,3 +293,51 @@ func TestRESTWireAndBestEffort(t *testing.T) {
 		t.Fatal("REST failure hidden")
 	}
 }
+
+func TestFailedBackfillStillFlushesLive(t *testing.T) {
+	f := testutil.New(t)
+	f.SetFail("/api/v4/channels/channel/posts")
+	events := make(chan mattermost.Event, 1)
+	start(t, f, mattermost.Options{StateFile: state(t, 100), OnPosted: func(_ context.Context, e mattermost.Event) { events <- e }})
+	testutil.Eventually(t, func() bool { _, _, a := f.Counts(); return a == 1 })
+	f.Send(testutil.Post("live", 200))
+	if got := testutil.Receive(t, events).Post.ID; got != "live" {
+		t.Fatal(got)
+	}
+}
+
+func TestCancellationUnblocksBackfill(t *testing.T) {
+	f := testutil.New(t)
+	release := make(chan struct{})
+	f.PostsRelease = release
+	f.PostsEntered = make(chan struct{}, 1)
+	c := mattermost.New(mattermost.Options{URL: f.Server.URL, Token: "placeholder-token", ChannelID: "channel", StateFile: state(t, 100)})
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan error, 1)
+	go func() { done <- c.Run(ctx) }()
+	testutil.Receive(t, f.PostsEntered)
+	cancel()
+	if err := testutil.Receive(t, done); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestSharedStateNeverRegresses(t *testing.T) {
+	f := testutil.New(t)
+	path := state(t, 100)
+	events := make(chan mattermost.Event, 4)
+	opts := mattermost.Options{StateFile: path, OnPosted: func(_ context.Context, e mattermost.Event) { events <- e }}
+	start(t, f, opts)
+	start(t, f, opts)
+	testutil.Eventually(t, func() bool { _, _, a := f.Counts(); return a == 2 })
+	f.Send(testutil.Post("newest", 900))
+	testutil.Receive(t, events)
+	testutil.Receive(t, events)
+	f.Send(testutil.Post("older", 200))
+	testutil.Receive(t, events)
+	testutil.Receive(t, events)
+	if position(path) != "newest" {
+		t.Fatal("shared cursor regressed")
+	}
+}

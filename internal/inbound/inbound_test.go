@@ -137,3 +137,9 @@ func TestCrossProcessClaimAndPruning(t *testing.T) {
 		t.Fatal("unsafe id claimed")
 	}
 }
+
+func TestAllOnlySpecialAsWholeSpec(t *testing.T) {
+	if !ParseSystemAllowlist("all,system_join_channel").Suppressed("system_leave_channel") {
+		t.Fatal("all inside a list became wildcard")
+	}
+}

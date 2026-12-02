@@ -1,5 +1,5 @@
 # Go binaries
-mattermost-mcp
+/mattermost-mcp
 *.exe
 *.test
 /bin/

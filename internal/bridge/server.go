@@ -26,6 +26,7 @@ type Bridge struct {
 	allow    inbound.SystemAllowlist
 	dedupDir string
 	notify   func(context.Context, string, any) error
+	lifetime context.Context
 }
 
 func New(cfg config.Config) *Bridge {
@@ -42,7 +43,11 @@ func (b *Bridge) onPosted(ctx context.Context, ev mattermost.Event) {
 	if !inbound.Claim(b.dedupDir, p.ID) {
 		return
 	}
-	b.typing.Start(ctx)
+	typingContext := b.lifetime
+	if typingContext == nil {
+		typingContext = ctx
+	}
+	b.typing.Start(typingContext)
 	var err error
 	if id, behavior, ok := inbound.Verdict(p.Message); ok {
 		err = b.notify(ctx, "notifications/claude/channel/permission", map[string]string{"request_id": id, "behavior": behavior})
@@ -136,7 +141,7 @@ func (b *Bridge) call(ctx context.Context, req *mcp.CallToolRequest) (*mcp.CallT
 		}
 		posts, err = b.client.Search(ctx, query)
 		if err == nil {
-			return result(fmt.Sprintf("%d match(es) for %q:\n", len(posts), query)+inbound.FormatPosts(posts, b.client.Usernames(ctx, posts)), false), nil
+			return result(fmt.Sprintf("%d match(es) for \"%s\":\n", len(posts), query)+inbound.FormatPosts(posts, b.client.Usernames(ctx, posts)), false), nil
 		}
 	default:
 		return result("error: unknown tool", true), nil
@@ -148,6 +153,7 @@ func (b *Bridge) call(ctx context.Context, req *mcp.CallToolRequest) (*mcp.CallT
 // SDK protocol versions are restricted to the stateful initialize contract.
 func (b *Bridge) Serve(parent context.Context, transport mcp.Transport) error {
 	ctx, cancel := context.WithCancel(parent)
+	b.lifetime = ctx
 	defer cancel()
 	defer b.typing.Stop()
 	ready := make(chan struct{})
