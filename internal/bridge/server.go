@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log"
 	"math"
+	"net/http"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -29,9 +30,11 @@ type Bridge struct {
 	lifetime context.Context
 }
 
-func New(cfg config.Config) *Bridge {
+func New(cfg config.Config) *Bridge { return NewWithHTTPClient(cfg, nil) }
+
+func NewWithHTTPClient(cfg config.Config, client *http.Client) *Bridge {
 	b := &Bridge{cfg: cfg, access: inbound.LoadAccess(filepath.Join(cfg.StateDir, "access.json")), allow: inbound.ParseSystemAllowlist(cfg.SystemEvents), dedupDir: filepath.Join("/tmp", "mm-channel-dedup-"+cfg.ChannelID)}
-	b.client = mattermost.New(mattermost.Options{URL: cfg.URL, Token: cfg.Token, ChannelID: cfg.ChannelID, StateFile: filepath.Join(cfg.StateDir, "last-seen-"+cfg.ChannelID+".json"), PingInterval: cfg.PingInterval, OnPosted: b.onPosted, OnConnected: func() { log.Print("Mattermost websocket connected") }, OnDisconnected: func() { log.Print("Mattermost websocket disconnected") }})
+	b.client = mattermost.New(mattermost.Options{HTTPClient: client, URL: cfg.URL, Token: cfg.Token, ChannelID: cfg.ChannelID, StateFile: filepath.Join(cfg.StateDir, "last-seen-"+cfg.ChannelID+".json"), PingInterval: cfg.PingInterval, OnPosted: b.onPosted, OnConnected: func() { log.Print("Mattermost websocket connected") }, OnDisconnected: func() { log.Print("Mattermost websocket disconnected") }})
 	b.typing = &typer{interval: 4 * time.Second, max: 5 * time.Minute, send: b.client.Typing}
 	return b
 }
@@ -158,14 +161,7 @@ func (b *Bridge) Serve(parent context.Context, transport mcp.Transport) error {
 	defer b.typing.Stop()
 	ready := make(chan struct{})
 	var once sync.Once
-	s := mcp.NewServer(&mcp.Implementation{Name: "mattermost", Version: "0.1.0"}, &mcp.ServerOptions{Instructions: instructions, Capabilities: &mcp.ServerCapabilities{Tools: &mcp.ToolCapabilities{}, Experimental: map[string]any{"claude/channel": map[string]any{}, "claude/channel/permission": map[string]any{}}}, SupportedProtocolVersions: []string{"2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"}, InitializedHandler: func(context.Context, *mcp.InitializedRequest) { once.Do(func() { close(ready) }) }})
-	var defs []*mcp.Tool
-	if err := json.Unmarshal([]byte(toolJSON), &defs); err != nil {
-		return err
-	}
-	for _, t := range defs {
-		s.AddTool(t, b.call)
-	}
+	s := b.newServer(func(context.Context, *mcp.InitializedRequest) { once.Do(func() { close(ready) }) })
 	permissions := make(chan json.RawMessage, 64)
 	ext := &extensionTransport{base: transport, permission: permissions}
 	session, err := s.Connect(ctx, ext, nil)
@@ -208,4 +204,16 @@ func (b *Bridge) Serve(parent context.Context, transport mcp.Transport) error {
 	case err := <-mmDone:
 		return err
 	}
+}
+
+func (b *Bridge) newServer(initialized func(context.Context, *mcp.InitializedRequest)) *mcp.Server {
+	s := mcp.NewServer(&mcp.Implementation{Name: "mattermost", Version: "0.1.0"}, &mcp.ServerOptions{Instructions: instructions, Capabilities: &mcp.ServerCapabilities{Tools: &mcp.ToolCapabilities{}, Experimental: map[string]any{"claude/channel": map[string]any{}, "claude/channel/permission": map[string]any{}}}, SupportedProtocolVersions: []string{"2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"}, InitializedHandler: initialized})
+	var defs []*mcp.Tool
+	if err := json.Unmarshal([]byte(toolJSON), &defs); err != nil {
+		panic(err)
+	}
+	for _, t := range defs {
+		s.AddTool(t, b.call)
+	}
+	return s
 }

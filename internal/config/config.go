@@ -4,6 +4,7 @@ package config
 import (
 	"bufio"
 	"fmt"
+	"github.com/nullvariable/mattermost-mcp-go/internal/tailauth"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -14,6 +15,7 @@ import (
 )
 
 type Config struct {
+	TSNET                                                 *tailauth.Config
 	URL, Token, ChannelID, StateDir, Prefix, SystemEvents string
 	PingInterval                                          time.Duration
 }
@@ -70,6 +72,14 @@ func Load() (Config, error) {
 			return c, fmt.Errorf("MATTERMOST_PING_INTERVAL_MS must be a non-negative millisecond count")
 		}
 		c.PingInterval = time.Duration(n) * time.Millisecond
+	}
+	for _, entry := range os.Environ() {
+		k, v, _ := strings.Cut(entry, "=")
+		values[k] = v
+	}
+	c.TSNET, err = tailauth.ParseConfig(values, c.StateDir, c.ChannelID, c.URL)
+	if err != nil {
+		return c, err
 	}
 	return c, nil
 }
