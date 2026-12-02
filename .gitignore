@@ -1,0 +1,9 @@
+# Go binaries
+mattermost-mcp
+*.exe
+*.test
+/bin/
+
+# editor / OS noise
+.DS_Store
+*.swp
