@@ -7,3 +7,6 @@ mattermost-mcp
 # editor / OS noise
 .DS_Store
 *.swp
+
+# Repository-local tool caches and test artifacts
+.local/
