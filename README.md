@@ -17,7 +17,7 @@ The server supports the stateful MCP versions `2025-11-25`, `2025-06-18`,
 
 ## Build and test
 
-Go 1.26.1 or newer; Linux is the tested platform. File locking uses Unix APIs;
+Go 1.27.4 or newer (as selected by go.mod); Linux is the tested platform. File locking uses Unix APIs;
 Windows builds are not supported. The executable does not require cgo.
 
 ```sh
@@ -39,6 +39,11 @@ export GOPATH="$PWD/.local/gopath"
 export GOCACHE="$PWD/.local/gocache"
 export TMPDIR="$PWD/.local/tmp"
 ```
+
+Optional embedded tsnet provides tailnet HTTPS MCP access and Mattermost device
+verification. See [Tailscale authentication](docs/tailscale-auth.md) for the locked
+environment contract, deployment instructions and integration limits. No live
+tailnet has been used for validation.
 
 ## Configuration and running
 
@@ -130,8 +135,7 @@ excludes `l`; matching is case-insensitive.
 ## Boundaries
 
 Not implemented: tmux injection and direct commands, attachment downloads,
-GlitchTip/Sentry, cross-process typing stop markers, and the optional tsnet
-HTTP/SSE transport. Attachment-only inbound posts may have empty content.
+GlitchTip/Sentry, and cross-process typing stop markers. Attachment-only inbound posts may have empty content.
 There are no placeholder implementations for required features.
 
 Backfill is limited to 50 posts and uses a strict timestamp comparison, so long

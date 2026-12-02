@@ -251,3 +251,91 @@ and shutdown. `sync.Once` expresses the single-loss invariant directly; exclusiv
 file creation and advisory locks express cross-process coordination without cgo.
 The race detector checked worker/cache interactions, and one static executable
 removes the Bun/TypeScript runtime requirement.
+
+## Tailscale authentication completion — December 2, 2026
+
+The optional implementation is real embedded `tailscale.com/tsnet`, pinned at
+v1.106.3; the current module selects Go 1.27.4. The earlier Go 1.26.1 measurements
+above describe the core port before this dependency was added. Linux amd64 is
+still the only validated platform. The runtime/contract and deployment guide is
+[docs/tailscale-auth.md](docs/tailscale-auth.md).
+
+The brief's API sketch needed three corrections against the pinned module:
+state persistence is `tsnet.Server.Dir`, not StateDir; `Listen("tcp", ...)` does
+not supply TLS; and WhoIs is on the node's LocalClient, not Server. The adapter
+uses Up, LocalClient WhoIs/status/GetCertificate, explicit tls.NewListener, and
+Server.Dial. Native HTTP DialContext injection also works for coder/websocket's
+WSS path, avoiding the TS implementation's CONNECT proxy. Fake-dial integration
+tests exercise actual HTTPS/WSS and verify that CA trust does not disable hostname
+validation. There is no child daemon, CLI argument/key-file plumbing, Serve
+backend or forwarded-address trust boundary. State ownership uses Unix flock.
+
+The remote path uses SDK v1.9.0 StreamableServerTransport per authenticated
+session, with a small session registry enforcing stable-node ownership and
+per-request authorization. It shares the original tool implementations and one
+Mattermost worker with stdio. Private outgoing notifications still use the
+connection decorator. The generic SDK HTTP handler is not used because this
+adapter owns authentication and session binding.
+
+The interrupted test initially failed at its `checks >= 10` wait. Replacing the
+magic count with successful SSE GET response headers revealed a deeper test bug:
+its tapConnection wrapper hid the SDK's private clientSessionUpdated interface,
+preventing the standalone SSE GET from ever starting. The corrected test returns
+the SDK connection unchanged and observes incoming notifications using the SDK's
+LoggingTransport, which preserves private hooks. The real initialized sequence
+produces nine identity checks before additional refusal cases. Increasing the
+wait or lowering the count would not fix the missing stream.
+
+Once the stream worked, the same test exposed a production permission-relay bug:
+StreamableServerTransport rejects unknown methods at the HTTP layer before the
+connection decorator can intercept them. Its custom-method integration is not
+available through the bare transport used here. A narrow remoteSession HTTP
+adapter now recognizes only the private JSON-RPC notification (no request ID,
+object params), queues it to the existing permission worker and returns 202.
+Authentication, session ownership, Origin refusal and body limits run first.
+Other traffic continues to the SDK. The test exercises the real remote client,
+all five tools, matching stdio instructions/schemas, channel fan-out, inbound
+permission prompts, outbound verdict fan-out, DELETE and continued stdio use.
+It also checks Origin, unknown-session, call-with-ID and oversized-body refusal.
+No SDK fork or timeout increase was needed.
+
+Both previously untracked test files were gofmt'd and included: the config test
+covers `.env` loading, process precedence, explicit-empty refusal and unknown
+file settings. Existing tailauth tests cover policy, malformed identity, session
+ownership, service pinning, lifecycle cleanup and node failure. The core stdio
+tests remain unchanged. There is no new byte-for-byte executable comparison
+against a historical binary; default-path evidence is the unchanged stdio branch,
+existing executable/contract tests and disabled-config tests.
+
+Validation during completion: `go build ./...` and `go vet ./...` exited 0 with
+no output. `go test ./...` passed all five tested packages; bridge took 1.790s
+and the other results were cached. `go test -race ./...` exited 0: bridge 2.551s,
+config 1.028s, inbound 2.253s, mattermost 1.772s, tailauth 1.113s; cmd and testutil
+have no test files. Final uncached runs after the added refusal cases also exited 0:
+
+```text
+package       go test -count=1 ./...    go test -race -count=1 ./...
+bridge        1.406s                    2.496s
+config        0.010s                    1.034s
+inbound       0.095s                    2.254s
+mattermost    0.566s                    1.700s
+tailauth      0.031s                    1.130s
+```
+
+The remote integration/failure tests also passed 20 repetitions (0.383s).
+A full `git diff origin/main` credential-pattern scan plus manual review of
+credential assignments and URL/address fixtures found no real credentials or
+deployment hosts. This was a local pattern scan, not an external secret-scanning
+service.
+
+Remaining integration gaps are explicit: no live enrollment, HTTPS certificate
+issuance, ACL enforcement, real tsnet dial/RemoteAddr smoke test, custom control
+plane test or saved-state restart was performed. These tests substitute the node
+boundary; production uses the actual tsnet implementation. No live Mattermost
+or interactive agent client was used. Node health failure is detected by polling,
+not an immediate callback. Open SSE streams are not continuously reauthorized;
+abandoned sessions retain capacity until restart; there is no event replay or
+durable notification queue. Stdio EOF still ends the process, and a slow client
+can delay notification fan-out. The embedded dependency increases the binary and
+dependency graph even with TSNET disabled; the earlier size/timing measurements
+should not be used as measurements of this build.
