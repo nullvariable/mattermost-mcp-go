@@ -1,9 +1,11 @@
 package bridge
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"log"
 	"net/http"
 	"sync"
@@ -19,6 +21,36 @@ type remoteSession struct {
 	conn    *extensionConnection
 	hub     *notificationHub
 	once    sync.Once
+}
+
+// The SDK HTTP transport rejects unknown methods before the connection
+// decorator can read them. Handle the private notification here, after the
+// tailauth handler has authenticated this request and checked session ownership.
+func (s *remoteSession) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if r.Method == http.MethodPost {
+		body, err := io.ReadAll(r.Body)
+		if err != nil {
+			http.Error(w, "Invalid or oversized request", http.StatusRequestEntityTooLarge)
+			return
+		}
+		r.Body = io.NopCloser(bytes.NewReader(body))
+		var msg struct {
+			JSONRPC string          `json:"jsonrpc"`
+			ID      json.RawMessage `json:"id"`
+			Method  string          `json:"method"`
+			Params  json.RawMessage `json:"params"`
+		}
+		if json.Unmarshal(body, &msg) == nil && msg.JSONRPC == "2.0" && len(msg.ID) == 0 && msg.Method == permissionRequest && len(msg.Params) > 0 && msg.Params[0] == '{' {
+			select {
+			case s.conn.permission <- msg.Params:
+				w.WriteHeader(http.StatusAccepted)
+			case <-r.Context().Done():
+				http.Error(w, "Request cancelled", http.StatusRequestTimeout)
+			}
+			return
+		}
+	}
+	s.StreamableServerTransport.ServeHTTP(w, r)
 }
 
 func (s *remoteSession) Close() error {
